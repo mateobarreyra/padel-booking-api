@@ -1,38 +1,22 @@
----
+Capítulo 4: Máquina de Estados (AASM), Disponibilidad Horaria y Paginación (Pagy)
+En esta cuarta etapa se modeló formalmente el ciclo de vida de cada reserva mediante una máquina de estados finitos, se incorporó la consulta de grilla horaria por cancha y se agregó soporte de filtrado y paginación en los listados.
 
-## Capítulo 3: Capa de Aplicación (Service Objects), Concurrencia (`with_lock`), Idempotencia y Cálculo Decimal
+1. Máquina de Estados Finitos (AASM)
+El modelo Reserva integra AASM sobre la columna estado para garantizar transiciones determinísticas e impedir estados inconsistentes:
 
-En esta tercera etapa se encapsuló la lógica transaccional de reservas en un *Service Object* dedicado (`Reservas::CrearReservaService`), protegiendo la integridad ante peticiones concurrentes y reintentos de red.
+Plaintext
+  [pendiente] ──── confirmar! (solo admin) ────> [confirmado]
+       │                                                 │
+       └────────── cancelar! (admin o dueño) ────────────┴──> [cancelado]
+pendiente (estado inicial): Creado al registrar el turno; ocupa la franja horaria en el índice único parcial.
 
-### 1. Patrones Arquitectónicos Implementados
+confirmado: Transición exclusiva del rol admin (PATCH /api/v1/reservas/:id/confirmar).
 
-* **Controladores Delgados + Service Objects (`Reservas::CrearReservaService`):** El controlador `Api::V1::ReservasController` se limita a autenticar, autorizar con Pundit, parsear parámetros HTTP y delegar la ejecución al servicio, que devuelve un objeto resultado estructurado (`Result`).
-* **Control de Concurrencia Pesimista (`with_lock`):** Antes de verificar disponibilidad e insertar un turno, el servicio ejecuta `cancha.with_lock` (`SELECT * FROM canchas WHERE id = ? FOR UPDATE` en PostgreSQL). Esto serializa las reservas concurrentes sobre una misma cancha, impidiendo solapamientos de rangos horarios (`inicio_at < fin_solicitado AND fin_at > inicio_solicitado`) y respaldando el índice único parcial de la base de datos.
-* **Idempotencia en Operaciones `POST` (`Idempotency-Key`):** Si el cliente envía la cabecera `Idempotency-Key` y reintenta la petición tras un corte de red, el servicio detecta la clave registrada y retorna la reserva original (`200 OK`) sin duplicar turnos ni cobros.
-* **Aritmética Decimal Exacta (`BigDecimal`):** El cálculo tarifario (`precio_hora * duracion_horas`) y la discriminación impositiva (`neto = monto_total / 1.21`, `iva = monto_total - neto`) operan exclusivamente con `BigDecimal` redondeado a 2 decimales (`.round(2)`).
-* **Serialización Explícita (`ReservaSerializer`):** Desacopla el esquema interno de ActiveRecord del contrato JSON público, exponiendo importe total, neto gravado, IVA y datos embebidos de cancha y jugador.
+cancelado: Accesible para el admin o el jugador titular (PATCH /api/v1/reservas/:id/cancelar). Al pasar a cancelado, el índice único parcial de PostgreSQL libera automáticamente la franja horaria para nuevas reservas.
 
-### 2. Endpoints Implementados (Capítulo 3)
+Cualquier transición inválida (como intentar confirmar una reserva previamente cancelada) dispara AASM::InvalidTransition y responde 422 Unprocessable Entity.
 
-| Método | Ruta | Acceso | Descripción |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/reservas` | Autenticado | Lista las reservas del usuario (`jugador`) o todas las del club (`admin`). |
-| `GET` | `/api/v1/reservas/:id` | Autenticado | Devuelve el detalle de una reserva si pertenece al usuario o si es `admin`. |
-| `POST` | `/api/v1/reservas` | Autenticado | Crea una reserva con bloqueo pesimista e idempotencia (`201 Created`, `200 OK` idempotente, `409 Conflict` si el horario está ocupado). |
+2. Consulta de Disponibilidad y Paginación
+Grilla de Disponibilidad (Canchas::DisponibilidadService): Evalúa bloques horarios de 1 hora entre las 08:00 y las 23:00 para una fecha dada (YYYY-MM-DD), cruzando las reservas activas (pendiente y confirmado) en memoria sin consultas N+1.
 
-### 3. Estructura Agregada y Pruebas de Concurrencia (RSpec)
-
-```text
-app/
-├── controllers/api/v1/
-│   └── reservas_controller.rb                    # Endpoints index, show y create
-├── serializers/
-│   └── reserva_serializer.rb                     # Contrato de salida JSON para reservas
-└── services/reservas/
-    └── crear_reserva_service.rb                  # Transacción ACID, with_lock, idempotencia e IVA
-
-spec/
-├── requests/api/v1/
-│   └── reservas_spec.rb                          # Specs HTTP de creación, idempotencia (200) y conflicto (409)
-└── services/reservas/
-    └── crear_reserva_service_spec.rb             # Specs unitarios de BigDecimal y test multi-hilo (Thread.new)
+Filtros Componibles y Paginación (Pagy): El listado GET /api/v1/reservas soporta filtrado opcional por estado, desde y hasta, paginando los resultados (page, items acotado entre 1 y 50) y devolviendo metadatos estructurados en meta (count, page, items, pages, prev, next).

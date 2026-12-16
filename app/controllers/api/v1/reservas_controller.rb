@@ -1,20 +1,33 @@
 module Api
   module V1
     class ReservasController < ApplicationController
-      before_action :authenticate_user!
+      include Pagy::Backend
 
-      # GET /api/v1/reservas
+      before_action :authenticate_user!
+      before_action :set_reserva, only: [:show, :confirmar, :cancelar]
+
+      # GET /api/v1/reservas?estado=confirmado&page=1&items=10
       def index
         authorize Reserva
-        reservas = policy_scope(Reserva).includes(:cancha, :user).order(inicio_at: :desc)
-        render json: { data: ReservaSerializer.render_collection(reservas) }, status: :ok
+        scope = policy_scope(Reserva)
+                .includes(:cancha, :user)
+                .por_estado(params[:estado])
+                .desde(parse_datetime(params[:desde]))
+                .hasta(parse_datetime(params[:hasta]))
+                .order(inicio_at: :desc)
+
+        pagy, reservas = pagy(scope, items: (params[:items] || 10).to_i.clamp(1, 50))
+
+        render json: {
+          data: ReservaSerializer.render_collection(reservas),
+          meta: pagy_metadata(pagy)
+        }, status: :ok
       end
 
       # GET /api/v1/reservas/:id
       def show
-        reserva = Reserva.includes(:cancha, :user).find(params[:id])
-        authorize reserva
-        render json: { data: ReservaSerializer.render(reserva) }, status: :ok
+        authorize @reserva
+        render json: { data: ReservaSerializer.render(@reserva) }, status: :ok
       end
 
       # POST /api/v1/reservas
@@ -37,9 +50,33 @@ module Api
         end
       end
 
+      # PATCH /api/v1/reservas/:id/confirmar
+      def confirmar
+        authorize @reserva, :confirmar?
+        @reserva.confirmar!
+        render json: { data: ReservaSerializer.render(@reserva) }, status: :ok
+      rescue AASM::InvalidTransition => e
+        render json: { error: { code: "invalid_transition", message: e.message } }, status: :unprocessable_entity
+      end
+
+      # PATCH /api/v1/reservas/:id/cancelar
+      def cancelar
+        authorize @reserva, :cancelar?
+        @reserva.cancelar!
+        render json: { data: ReservaSerializer.render(@reserva) }, status: :ok
+      rescue AASM::InvalidTransition => e
+        render json: { error: { code: "invalid_transition", message: e.message } }, status: :unprocessable_entity
+      end
+
       private
 
+      def set_reserva
+        @reserva = Reserva.includes(:cancha, :user).find(params[:id])
+      end
+
       def parse_datetime(raw_value)
+        return nil if raw_value.blank?
+
         Time.zone.parse(raw_value.to_s)
       rescue ArgumentError
         nil

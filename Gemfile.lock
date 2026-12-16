@@ -1,6 +1,8 @@
 GEM
   remote: https://rubygems.org/
   specs:
+    aasm (5.5.2)
+      concurrent-ruby (~> 1.0)
     actioncable (6.1.7.10)
       actionpack (= 6.1.7.10)
       activesupport (= 6.1.7.10)
@@ -123,6 +125,7 @@ GEM
     nio4r (2.7.5)
     nokogiri (1.19.7-x86_64-linux-gnu)
       racc (~> 1.4)
+    pagy (6.5.0)
     parallel (1.28.0)
     parser (3.3.14.0)
       ast (~> 2.4.1)
@@ -239,6 +242,7 @@ PLATFORMS
   x86_64-linux-gnu
 
 DEPENDENCIES
+  aasm (~> 5.5)
   bcrypt (~> 3.1.7)
   bootsnap (>= 1.4.4)
   byebug
@@ -246,6 +250,7 @@ DEPENDENCIES
   json (~> 2.7)
   jwt (~> 2.7)
   listen (~> 3.3)
+  pagy (~> 6.0)
   pg (~> 1.1)
   puma (~> 6.0)
   pundit (~> 2.3)

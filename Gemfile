@@ -50,3 +50,6 @@ end
 gem "jwt", "~> 2.7"
 gem "pundit", "~> 2.3"
 gem "json", "~> 2.7"
+
+gem "aasm", "~> 5.5"
+gem "pagy", "~> 6.0"

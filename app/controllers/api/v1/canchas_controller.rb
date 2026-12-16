@@ -2,7 +2,7 @@ module Api
   module V1
     class CanchasController < ApplicationController
       before_action :authenticate_user!
-      before_action :set_cancha, only: [:show, :update, :destroy]
+      before_action :set_cancha, only: [:show, :update, :destroy, :disponibilidad]
 
       # GET /api/v1/canchas
       def index
@@ -15,6 +15,18 @@ module Api
       def show
         authorize @cancha
         render json: { data: cancha_payload(@cancha) }, status: :ok
+      end
+
+      # GET /api/v1/canchas/:id/disponibilidad?fecha=2026-12-22
+      def disponibilidad
+        authorize @cancha, :show?
+        fecha = params[:fecha].present? ? Date.iso8601(params[:fecha]) : Time.zone.today
+        resultado = ::Canchas::DisponibilidadService.new(cancha: @cancha, fecha: fecha).call
+
+        render json: { data: resultado }, status: :ok
+      rescue Date::Error
+        render json: { error: { code: "invalid_date", message: "Formato de fecha inválido (usar YYYY-MM-DD)" } },
+               status: :unprocessable_entity
       end
 
       # POST /api/v1/canchas
