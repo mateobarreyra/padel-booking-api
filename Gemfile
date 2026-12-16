@@ -46,3 +46,7 @@ group :development, :test do
   gem "factory_bot_rails"
   gem "rubocop-rails", require: false
 end
+
+gem "jwt", "~> 2.7"
+gem "pundit", "~> 2.3"
+gem "json", "~> 2.7"
