@@ -53,3 +53,6 @@ gem "json", "~> 2.7"
 
 gem "aasm", "~> 5.5"
 gem "pagy", "~> 6.0"
+
+gem "prawn", "~> 2.4"
+gem "prawn-table", "~> 0.2.2"

@@ -1,0 +1,119 @@
+openapi: 3.0.3
+info:
+  title: Padel Booking API
+  version: 1.0.0
+  description: API RESTful para gestión de canchas y reservas de pádel con control de concurrencia ACID, RBAC y reportes financieros.
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Servidor local de desarrollo
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+security:
+  - BearerAuth: []
+paths:
+  /auth/register:
+    post:
+      summary: Registrar nuevo jugador
+      security: []
+      responses:
+        "201":
+          description: Usuario registrado y token emitido
+  /auth/login:
+    post:
+      summary: Iniciar sesión y obtener JWT
+      security: []
+      responses:
+        "200":
+          description: Autenticación exitosa
+        "401":
+          description: Credenciales inválidas
+  /canchas:
+    get:
+      summary: Listar canchas disponibles
+      responses:
+        "200":
+          description: Lista de canchas
+    post:
+      summary: Crear cancha (solo admin)
+      responses:
+        "201":
+          description: Cancha creada
+        "403":
+          description: Acceso denegado
+  /canchas/{id}/disponibilidad:
+    get:
+      summary: Consultar bloques horarios disponibles por fecha
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: fecha
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: Grilla horaria de disponibilidad
+  /reservas:
+    get:
+      summary: Listar reservas paginadas con filtros
+      responses:
+        "200":
+          description: Listado paginado con metadatos Pagy
+    post:
+      summary: Crear reserva con bloqueo pesimista e idempotencia
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "201":
+          description: Reserva creada
+        "200":
+          description: Reserva recuperada por Idempotency-Key
+        "409":
+          description: Conflicto de horario ocupado
+  /reservas/{id}/confirmar:
+    patch:
+      summary: Confirmar reserva (solo admin)
+      responses:
+        "200":
+          description: Reserva confirmada
+  /reservas/{id}/cancelar:
+    patch:
+      summary: Cancelar reserva (admin o dueño)
+      responses:
+        "200":
+          description: Reserva cancelada
+  /reportes/facturacion:
+    get:
+      summary: Reporte financiero mensual (JSON, CSV o PDF - solo admin)
+      parameters:
+        - name: anio
+          in: query
+          schema:
+            type: integer
+        - name: mes
+          in: query
+          schema:
+            type: integer
+        - name: formato
+          in: query
+          schema:
+            type: string
+            enum: [json, csv, pdf]
+      responses:
+        "200":
+          description: Reporte generado en el formato solicitado
+        "403":
+          description: Solo accesible para rol admin

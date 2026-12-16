@@ -1,6 +1,8 @@
 Rails.application.routes.draw do
   namespace :api do
     namespace :v1 do
+      get :docs, to: "docs#openapi"
+
       namespace :auth do
         post :register
         post :login
@@ -18,6 +20,10 @@ Rails.application.routes.draw do
           patch :confirmar
           patch :cancelar
         end
+      end
+
+      namespace :reportes do
+        get :facturacion
       end
     end
   end

@@ -1,22 +1,36 @@
-Capítulo 4: Máquina de Estados (AASM), Disponibilidad Horaria y Paginación (Pagy)
-En esta cuarta etapa se modeló formalmente el ciclo de vida de cada reserva mediante una máquina de estados finitos, se incorporó la consulta de grilla horaria por cancha y se agregó soporte de filtrado y paginación en los listados.
+## Capítulo 5: Reportes Financieros Mensuales, Exportación PDF (`Prawn`), CSV y Contrato OpenAPI 3.0
 
-1. Máquina de Estados Finitos (AASM)
-El modelo Reserva integra AASM sobre la columna estado para garantizar transiciones determinísticas e impedir estados inconsistentes:
+En esta quinta etapa se incorporó el módulo de cierre financiero mensual para el rol `admin`, la exportación multi-formato (`JSON`, `CSV` y `PDF`) y la documentación formal del contrato de la API mediante **OpenAPI 3.0**.
 
-Plaintext
-  [pendiente] ──── confirmar! (solo admin) ────> [confirmado]
-       │                                                 │
-       └────────── cancelar! (admin o dueño) ────────────┴──> [cancelado]
-pendiente (estado inicial): Creado al registrar el turno; ocupa la franja horaria en el índice único parcial.
+### 1. Arquitectura de Reportes y Exportación
 
-confirmado: Transición exclusiva del rol admin (PATCH /api/v1/reservas/:id/confirmar).
+* **Agregación Financiera (`Reportes::FacturacionMensualService`):** Filtra exclusivamente las reservas en estado `confirmado` dentro del período solicitado (`anio`, `mes`) y calcula en `BigDecimal` el total bruto, el IVA discriminado (21%) y el neto gravado, tanto a nivel global como desglosado por cancha y detalle por turno.
+* **Exportador CSV (`Reportes::ExportadorCsvService`):** Genera un archivo `.csv` descargable (`text/csv; charset=utf-8`) con el detalle línea por línea y la fila de totales del período.
+* **Exportador PDF (`Reportes::ExportadorPdfService` + `prawn` / `prawn-table`):** Construye un comprobante A4 descargable (`application/pdf`) con el resumen ejecutivo de totales y una tabla con el desglose por cancha lista para auditoría.
+* **Contrato OpenAPI 3.0 (`public/openapi.yaml` + `Api::V1::DocsController`):** Especificación estándar de los endpoints, esquemas de autenticación `BearerAuth` (JWT), parámetros de consulta, cabeceras de idempotencia y códigos de estado HTTP.
 
-cancelado: Accesible para el admin o el jugador titular (PATCH /api/v1/reservas/:id/cancelar). Al pasar a cancelado, el índice único parcial de PostgreSQL libera automáticamente la franja horaria para nuevas reservas.
+### 2. Endpoints Implementados (Capítulo 5)
 
-Cualquier transición inválida (como intentar confirmar una reserva previamente cancelada) dispara AASM::InvalidTransition y responde 422 Unprocessable Entity.
+| Método | Ruta | Acceso | Descripción |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/reportes/facturacion` | Solo `admin` | Genera el cierre financiero mensual para `?anio=YYYY&mes=MM&formato=json\|csv\|pdf` (`403 Forbidden` si es `jugador`, `422` si el período es inválido). |
+| `GET` | `/api/v1/docs` | Público | Sirve la especificación `public/openapi.yaml` (`application/yaml`). |
 
-2. Consulta de Disponibilidad y Paginación
-Grilla de Disponibilidad (Canchas::DisponibilidadService): Evalúa bloques horarios de 1 hora entre las 08:00 y las 23:00 para una fecha dada (YYYY-MM-DD), cruzando las reservas activas (pendiente y confirmado) en memoria sin consultas N+1.
+### 3. Estructura Agregada y Pruebas (RSpec)
 
-Filtros Componibles y Paginación (Pagy): El listado GET /api/v1/reservas soporta filtrado opcional por estado, desde y hasta, paginando los resultados (page, items acotado entre 1 y 50) y devolviendo metadatos estructurados en meta (count, page, items, pages, prev, next).
+```text
+app/
+├── controllers/api/v1/
+│   ├── docs_controller.rb                        # Entrega del contrato OpenAPI 3.0
+│   └── reportes_controller.rb                    # Endpoint de facturación multi-formato (solo admin)
+└── services/reportes/
+    ├── exportador_csv_service.rb                 # Generación de reportes CSV
+    ├── exportador_pdf_service.rb                 # Generación de comprobantes PDF con Prawn
+    └── facturacion_mensual_service.rb            # Agregación financiera mensual en BigDecimal
+
+public/
+└── openapi.yaml                                  # Especificación formal OpenAPI 3.0.3
+
+spec/
+└── requests/api/v1/
+    └── reportes_spec.rb                          # Specs HTTP para JSON, CSV, PDF y control RBAC (403)
