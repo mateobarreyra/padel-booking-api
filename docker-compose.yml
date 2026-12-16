@@ -1,0 +1,47 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: padel_booking_db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: padel_booking_production
+    ports:
+      - "5432:5432"
+    volumes:
+      - padel_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    container_name: padel_booking_api
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      RAILS_ENV: production
+      SECRET_KEY_BASE: "padel_booking_prod_secret_key_base_2026_1234567890abcdef"
+      JWT_SECRET_KEY: "padel_booking_jwt_secret_key_2026_1234567890abcdef"
+      DATABASE_URL: "postgres://postgres:postgres@db:5432/padel_booking_production"
+      DB_HOST: db
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+    ports:
+      - "3000:3000"
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    container_name: padel_booking_prometheus
+    depends_on:
+      - api
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+volumes:
+  padel_pgdata:

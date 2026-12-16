@@ -1,36 +1,37 @@
-## Capítulo 5: Reportes Financieros Mensuales, Exportación PDF (`Prawn`), CSV y Contrato OpenAPI 3.0
+---
 
-En esta quinta etapa se incorporó el módulo de cierre financiero mensual para el rol `admin`, la exportación multi-formato (`JSON`, `CSV` y `PDF`) y la documentación formal del contrato de la API mediante **OpenAPI 3.0**.
+## Capítulo 6: Observabilidad (`/health`, Métricas Prometheus, Logs JSON) y Dockerización Completa
 
-### 1. Arquitectura de Reportes y Exportación
+En esta sexta y última etapa se incorporó la capa de observabilidad lista para producción (salud del servicio, métricas HTTP y de dominio, y trazabilidad en JSON) junto con la containerización completa del stack mediante **Docker Compose**.
 
-* **Agregación Financiera (`Reportes::FacturacionMensualService`):** Filtra exclusivamente las reservas en estado `confirmado` dentro del período solicitado (`anio`, `mes`) y calcula en `BigDecimal` el total bruto, el IVA discriminado (21%) y el neto gravado, tanto a nivel global como desglosado por cancha y detalle por turno.
-* **Exportador CSV (`Reportes::ExportadorCsvService`):** Genera un archivo `.csv` descargable (`text/csv; charset=utf-8`) con el detalle línea por línea y la fila de totales del período.
-* **Exportador PDF (`Reportes::ExportadorPdfService` + `prawn` / `prawn-table`):** Construye un comprobante A4 descargable (`application/pdf`) con el resumen ejecutivo de totales y una tabla con el desglose por cancha lista para auditoría.
-* **Contrato OpenAPI 3.0 (`public/openapi.yaml` + `Api::V1::DocsController`):** Especificación estándar de los endpoints, esquemas de autenticación `BearerAuth` (JWT), parámetros de consulta, cabeceras de idempotencia y códigos de estado HTTP.
+### 1. Arquitectura de Observabilidad
 
-### 2. Endpoints Implementados (Capítulo 5)
+* **Healthcheck Activo (`GET /health`):** Ejecuta una consulta real (`SELECT 1`) contra PostgreSQL, mide la latencia de respuesta en milisegundos y responde `200 OK` (`status: "ok"`) o `503 Service Unavailable` (`status: "degraded"`) en caso de pérdida de conectividad.
+* **Métricas Prometheus (`GET /metrics` + `PrometheusMetricsMiddleware`):** Middleware Rack thread-safe (`Mutex`) que normaliza rutas dinámicas (`/:id`) y expone en formato estándar `text/plain; version=0.0.4`:
+  * `http_requests_total` (contador por método, ruta y status HTTP).
+  * `http_request_duration_seconds_sum` (suma de latencia en segundos).
+  * `padel_canchas_activas_total` (gauge de canchas habilitadas).
+  * `padel_reservas_total` (gauge de reservas desglosado por estado).
+* **Logs Estructurados JSON (`config/initializers/structured_logging.rb`):** Suscripción a `process_action.action_controller` que emite cada petición en formato JSON con `timestamp` ISO-8601, `level`, `service`, `method`, `path`, `controller`, `action`, `status`, `duration_ms` y `db_runtime_ms` (excluyendo `/metrics` para evitar ruido).
+
+### 2. Endpoints de Sistema (Capítulo 6)
 
 | Método | Ruta | Acceso | Descripción |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/reportes/facturacion` | Solo `admin` | Genera el cierre financiero mensual para `?anio=YYYY&mes=MM&formato=json\|csv\|pdf` (`403 Forbidden` si es `jugador`, `422` si el período es inválido). |
-| `GET` | `/api/v1/docs` | Público | Sirve la especificación `public/openapi.yaml` (`application/yaml`). |
+| `GET` | `/health` | Público | Verifica conectividad y latencia de PostgreSQL (`200 OK` / `503 Service Unavailable`). |
+| `GET` | `/metrics` | Público | Expone métricas HTTP y de negocio en formato compatible con Prometheus. |
 
-### 3. Estructura Agregada y Pruebas (RSpec)
+### 3. Dockerización y Orquestación (`docker-compose.yml`)
 
-```text
-app/
-├── controllers/api/v1/
-│   ├── docs_controller.rb                        # Entrega del contrato OpenAPI 3.0
-│   └── reportes_controller.rb                    # Endpoint de facturación multi-formato (solo admin)
-└── services/reportes/
-    ├── exportador_csv_service.rb                 # Generación de reportes CSV
-    ├── exportador_pdf_service.rb                 # Generación de comprobantes PDF con Prawn
-    └── facturacion_mensual_service.rb            # Agregación financiera mensual en BigDecimal
+El entorno de producción se empaqueta en tres servicios coordinados:
 
-public/
-└── openapi.yaml                                  # Especificación formal OpenAPI 3.0.3
+* **`db` (`postgres:16-alpine`):** Base de datos con volumen persistente (`padel_pgdata`) y *healthcheck* (`pg_isready`).
+* **`api` (`Dockerfile` sobre `ruby:3.2-slim`):** Ejecuta `bundle exec rails db:prepare` al iniciar y levanta Puma en el puerto `3000`.
+* **`prometheus` (`prom/prometheus:v2.53.0`):** Recolecta métricas de `api:3000/metrics` cada 15 segundos según `prometheus.yml`, accesible en el puerto `9090`.
 
-spec/
-└── requests/api/v1/
-    └── reportes_spec.rb                          # Specs HTTP para JSON, CSV, PDF y control RBAC (403)
+```bash
+# Levantar el stack completo
+docker compose up --build -d
+
+# Detener y limpiar contenedores y volúmenes
+docker compose down -v

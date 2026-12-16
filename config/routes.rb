@@ -1,4 +1,7 @@
 Rails.application.routes.draw do
+  get "/health", to: "system#health"
+  get "/metrics", to: "system#metrics"
+
   namespace :api do
     namespace :v1 do
       get :docs, to: "docs#openapi"
