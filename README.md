@@ -1,54 +1,38 @@
 ---
 
-## Capítulo 2: Autenticación JWT, Control de Acceso (RBAC con Pundit) y Contratos HTTP
+## Capítulo 3: Capa de Aplicación (Service Objects), Concurrencia (`with_lock`), Idempotencia y Cálculo Decimal
 
-En esta segunda etapa se implementó la capa de seguridad *stateless* de la API, el control de permisos granular por rol y la estandarización de respuestas de error HTTP.
+En esta tercera etapa se encapsuló la lógica transaccional de reservas en un *Service Object* dedicado (`Reservas::CrearReservaService`), protegiendo la integridad ante peticiones concurrentes y reintentos de red.
 
-### 1. Arquitectura de Seguridad y Autorización
+### 1. Patrones Arquitectónicos Implementados
 
-* **Autenticación Stateless (`JwtService` + `jwt`):** Emisión y verificación de tokens firmados con algoritmo `HS256` y expiración de 24 horas (`exp`), transportados mediante cabecera `Authorization: Bearer <token>`.
-* **Autorización Basada en Roles (`Pundit`):** Separación explícita entre reglas de negocio y permisos de acceso mediante políticas (`ApplicationPolicy`, `CanchaPolicy`, `ReservaPolicy`) y scopes filtrados por rol (`policy_scope`):
-  * **`jugador`:** Puede registrarse, consultar su perfil, listar canchas activas y gestionar únicamente sus propias reservas.
-  * **`admin`:** Tiene visibilidad global sobre todas las canchas y reservas, y es el único rol habilitado para crear, editar o dar de baja lógica (`activa: false`) una cancha.
-* **Manejo Centralizado de Excepciones (`ApplicationController`):** Captura global mediante `rescue_from` (`RecordNotFound`, `RecordInvalid`, `ParameterMissing`, `Pundit::NotAuthorizedError`) garantizando payloads JSON uniformes y códigos de estado HTTP semánticos (`400`, `401`, `403`, `404`, `422`).
+* **Controladores Delgados + Service Objects (`Reservas::CrearReservaService`):** El controlador `Api::V1::ReservasController` se limita a autenticar, autorizar con Pundit, parsear parámetros HTTP y delegar la ejecución al servicio, que devuelve un objeto resultado estructurado (`Result`).
+* **Control de Concurrencia Pesimista (`with_lock`):** Antes de verificar disponibilidad e insertar un turno, el servicio ejecuta `cancha.with_lock` (`SELECT * FROM canchas WHERE id = ? FOR UPDATE` en PostgreSQL). Esto serializa las reservas concurrentes sobre una misma cancha, impidiendo solapamientos de rangos horarios (`inicio_at < fin_solicitado AND fin_at > inicio_solicitado`) y respaldando el índice único parcial de la base de datos.
+* **Idempotencia en Operaciones `POST` (`Idempotency-Key`):** Si el cliente envía la cabecera `Idempotency-Key` y reintenta la petición tras un corte de red, el servicio detecta la clave registrada y retorna la reserva original (`200 OK`) sin duplicar turnos ni cobros.
+* **Aritmética Decimal Exacta (`BigDecimal`):** El cálculo tarifario (`precio_hora * duracion_horas`) y la discriminación impositiva (`neto = monto_total / 1.21`, `iva = monto_total - neto`) operan exclusivamente con `BigDecimal` redondeado a 2 decimales (`.round(2)`).
+* **Serialización Explícita (`ReservaSerializer`):** Desacopla el esquema interno de ActiveRecord del contrato JSON público, exponiendo importe total, neto gravado, IVA y datos embebidos de cancha y jugador.
 
-### 2. Endpoints Implementados (Capítulo 2)
-
-#### Autenticación (`/api/v1/auth`)
+### 2. Endpoints Implementados (Capítulo 3)
 
 | Método | Ruta | Acceso | Descripción |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/auth/register` | Público | Registra un usuario con rol `jugador` y devuelve su token JWT (`201 Created`). |
-| `POST` | `/api/v1/auth/login` | Público | Valida credenciales (`bcrypt`) y emite un token JWT (`200 OK` / `401 Unauthorized`). |
-| `GET` | `/api/v1/auth/me` | Autenticado | Devuelve los datos del usuario asociado al token vigente (`200 OK`). |
+| `GET` | `/api/v1/reservas` | Autenticado | Lista las reservas del usuario (`jugador`) o todas las del club (`admin`). |
+| `GET` | `/api/v1/reservas/:id` | Autenticado | Devuelve el detalle de una reserva si pertenece al usuario o si es `admin`. |
+| `POST` | `/api/v1/reservas` | Autenticado | Crea una reserva con bloqueo pesimista e idempotencia (`201 Created`, `200 OK` idempotente, `409 Conflict` si el horario está ocupado). |
 
-#### Gestión de Canchas (`/api/v1/canchas`)
-
-| Método | Ruta | Acceso | Descripción |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/canchas` | Autenticado | Lista canchas disponibles (solo activas para `jugador`; todas para `admin`). |
-| `GET` | `/api/v1/canchas/:id` | Autenticado | Devuelve el detalle de una cancha específica. |
-| `POST` | `/api/v1/canchas` | Solo `admin` | Crea una nueva cancha (`201 Created` / `403 Forbidden` si es `jugador`). |
-| `PATCH` | `/api/v1/canchas/:id` | Solo `admin` | Actualiza superficie, estado o tarifa por hora (`precio_hora`). |
-| `DELETE` | `/api/v1/canchas/:id` | Solo `admin` | Realiza baja lógica (`activa: false`) preservando el historial (`204 No Content`). |
-
-### 3. Estructura Agregada y Pruebas (RSpec)
+### 3. Estructura Agregada y Pruebas de Concurrencia (RSpec)
 
 ```text
 app/
-├── controllers/
-│   ├── application_controller.rb                 # Autenticación Bearer, Pundit y rescue_from
-│   └── api/v1/
-│       ├── auth_controller.rb                    # Registro, login y perfil (/me)
-│       └── canchas_controller.rb                 # CRUD de canchas protegido por RBAC
-├── policies/
-│   ├── application_policy.rb
-│   ├── cancha_policy.rb                          # Reglas de acceso por rol sobre canchas
-│   └── reserva_policy.rb                         # Reglas de acceso por rol sobre reservas
-└── services/
-    └── jwt_service.rb                            # Codificación y decodificación JWT (HS256)
+├── controllers/api/v1/
+│   └── reservas_controller.rb                    # Endpoints index, show y create
+├── serializers/
+│   └── reserva_serializer.rb                     # Contrato de salida JSON para reservas
+└── services/reservas/
+    └── crear_reserva_service.rb                  # Transacción ACID, with_lock, idempotencia e IVA
 
 spec/
-└── requests/api/v1/
-    ├── auth_spec.rb                              # Specs de registro, login, /me y 401
-    └── canchas_spec.rb                           # Specs de autorización 201 (admin) vs 403 (jugador)
+├── requests/api/v1/
+│   └── reservas_spec.rb                          # Specs HTTP de creación, idempotencia (200) y conflicto (409)
+└── services/reservas/
+    └── crear_reserva_service_spec.rb             # Specs unitarios de BigDecimal y test multi-hilo (Thread.new)
